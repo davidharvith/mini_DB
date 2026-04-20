@@ -1,0 +1,36 @@
+# Binaries and build output
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.o
+*.a
+
+# Go build cache and modules
+bin/
+build/
+dist/
+vendor/
+
+# Database/data files
+*.db
+*.sqlite
+*.data
+
+# Editor/OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+*.db
+# Logs
+*.log
+
+# Coverage and test output
+coverage.*
+*.coverprofile

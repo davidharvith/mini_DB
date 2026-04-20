@@ -1,86 +1,104 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
 	"os"
+	"reflect"
+	"strconv"
+	"strings"
 	"testing"
+
+	"mini_DB/db"
 )
 
-// helper
-func bytesToString(b []byte) string {
-	n := 0
-	for n < len(b) && b[n] != 0 {
-		n++
-	}
-	return string(b[:n])
-}
-
-func setupTestDB(t *testing.T) (*Pager, *Table, string) {
+func setupTestDB(t *testing.T) (*db.Table, string) {
+	t.Helper()
 	filename := "test.db"
+	os.Remove(filename)
 
-	file, err := os.OpenFile(filename, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0644)
+	table, err := db.OpenDB(filename)
 	if err != nil {
-		t.Fatalf("failed to create test db: %v", err)
+		t.Fatalf("failed to open test db: %v", err)
 	}
-
-	pager := &Pager{
-		file:       file,
-		fileLength: 0,
-	}
-
-	table := &Table{
-		pager: pager,
-	}
-
-	return pager, table, filename
+	return table, filename
 }
 
-func teardownTestDB(p *Pager, filename string) {
-	p.close()
+func teardownTestDB(t *testing.T, table *db.Table, filename string) {
+	t.Helper()
+	if err := table.Close(); err != nil {
+		t.Fatalf("failed to close test db: %v", err)
+	}
 	os.Remove(filename)
 }
 
-// --------------------
-// Field Limit Tests
-// --------------------
+func insertRow(t *testing.T, table *db.Table, id int, username, email string) {
+	t.Helper()
+	stmt := db.Statement{}
+	input := "INSERT " + strconv.Itoa(id) + " " + username + " " + email
+	if err := db.PrepareStatement(input, &stmt); err != nil {
+		t.Fatalf("prepare insert failed: %v", err)
+	}
+	if err := db.ExecuteStatement(&stmt, table); err != nil {
+		t.Fatalf("execute insert failed: %v", err)
+	}
+}
+
+func readLeafKeys(t *testing.T, table *db.Table) []uint32 {
+	t.Helper()
+	node, err := table.Pager.GetPage(table.RootpageNum)
+	if err != nil {
+		t.Fatalf("get root page failed: %v", err)
+	}
+	n := db.GetLeafNodeNumCells(node)
+	keys := make([]uint32, 0, n)
+	for i := uint32(0); i < n; i++ {
+		keys = append(keys, db.GetLeafNodeKey(node, i))
+	}
+	return keys
+}
+
+func assertLeafKeys(t *testing.T, table *db.Table, want []uint32) {
+	t.Helper()
+	got := readLeafKeys(t, table)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected leaf key order: got=%v want=%v", got, want)
+	}
+}
 
 func TestUsernameTooLong(t *testing.T) {
-	var stmt Statement
+	var stmt db.Statement
 
-	longUsername := make([]byte, USERNAME_SIZE+1)
+	longUsername := make([]byte, db.USERNAME_SIZE+1)
 	for i := range longUsername {
 		longUsername[i] = 'a'
 	}
 
 	input := "INSERT 1 " + string(longUsername) + " email@test.com"
-
-	err := prepareStatement(input, &stmt)
-	if err == nil {
+	if err := db.PrepareStatement(input, &stmt); err == nil {
 		t.Fatalf("expected error for long username")
 	}
 }
 
 func TestEmailTooLong(t *testing.T) {
-	var stmt Statement
+	var stmt db.Statement
 
-	longEmail := make([]byte, EMAIL_SIZE+1)
+	longEmail := make([]byte, db.EMAIL_SIZE+1)
 	for i := range longEmail {
 		longEmail[i] = 'a'
 	}
 
 	input := "INSERT 1 user " + string(longEmail)
-
-	err := prepareStatement(input, &stmt)
-	if err == nil {
+	if err := db.PrepareStatement(input, &stmt); err == nil {
 		t.Fatalf("expected error for long email")
 	}
 }
 
 func TestMaxFieldLengths(t *testing.T) {
-	var stmt Statement
+	var stmt db.Statement
 
-	username := make([]byte, USERNAME_SIZE)
-	email := make([]byte, EMAIL_SIZE)
-
+	username := make([]byte, db.USERNAME_SIZE)
+	email := make([]byte, db.EMAIL_SIZE)
 	for i := range username {
 		username[i] = 'u'
 	}
@@ -89,106 +107,80 @@ func TestMaxFieldLengths(t *testing.T) {
 	}
 
 	input := "INSERT 1 " + string(username) + " " + string(email)
-
-	err := prepareStatement(input, &stmt)
-	if err != nil {
+	if err := db.PrepareStatement(input, &stmt); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
-// --------------------
-// Insert + Read (disk-backed)
-// --------------------
-
 func TestInsertAndRead(t *testing.T) {
-	pager, table, filename := setupTestDB(t)
-	defer teardownTestDB(pager, filename)
+	table, filename := setupTestDB(t)
+	defer teardownTestDB(t, table, filename)
 
-	stmt := Statement{
-		Type:          "INSERT",
-		row_to_insert: Row{id: 1},
-	}
-	copy(stmt.row_to_insert.username[:], "alice")
-	copy(stmt.row_to_insert.email[:], "alice@test.com")
+	insertRow(t, table, 1, "alice", "alice@test.com")
 
-	err := excuteInsertCommand(&stmt, table)
+	node, err := table.Pager.GetPage(table.RootpageNum)
 	if err != nil {
-		t.Fatalf("insert failed: %v", err)
+		t.Fatalf("get root page failed: %v", err)
 	}
 
-	slot, err := getRowSlot(table, 0)
-	if err != nil {
-		t.Fatalf("get row failed: %v", err)
+	if got := db.GetLeafNodeNumCells(node); got != 1 {
+		t.Fatalf("expected 1 cell, got %d", got)
+	}
+	if got := db.GetLeafNodeKey(node, 0); got != 1 {
+		t.Fatalf("expected key 1, got %d", got)
 	}
 
-	var row Row
-	deserializeRow(slot, &row)
-
-	if row.id != 1 {
-		t.Errorf("wrong id: %d", row.id)
+	var row db.Row
+	db.DeserializeRow(db.LeafNodeValue(node, 0), &row)
+	if row.ID != 1 {
+		t.Fatalf("wrong row id: got %d", row.ID)
 	}
-
-	if bytesToString(row.username[:]) != "alice" {
-		t.Errorf("wrong username")
+	if db.BytesToString(row.Username[:]) != "alice" {
+		t.Fatalf("wrong username: got %q", db.BytesToString(row.Username[:]))
+	}
+	if db.BytesToString(row.Email[:]) != "alice@test.com" {
+		t.Fatalf("wrong email: got %q", db.BytesToString(row.Email[:]))
 	}
 }
 
-// --------------------
-// Persistence Test
-// --------------------
-
 func TestPersistence(t *testing.T) {
 	filename := "test.db"
+	os.Remove(filename)
 
-	// create + insert
 	{
-		file, _ := os.OpenFile(filename, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0644)
-		pager := &Pager{file: file}
-		table := &Table{pager: pager}
-
-		stmt := Statement{
-			Type:          "INSERT",
-			row_to_insert: Row{id: 42},
+		table, err := db.OpenDB(filename)
+		if err != nil {
+			t.Fatalf("open failed: %v", err)
 		}
-		copy(stmt.row_to_insert.username[:], "persist")
-		copy(stmt.row_to_insert.email[:], "p@test.com")
-
-		excuteInsertCommand(&stmt, table)
-		pager.close()
+		insertRow(t, table, 42, "persist", "p@test.com")
+		if err := table.Close(); err != nil {
+			t.Fatalf("close failed: %v", err)
+		}
 	}
 
-	// reopen
 	{
-		file, _ := os.OpenFile(filename, os.O_RDWR, 0644)
-		info, _ := file.Stat()
-
-		pager := &Pager{
-			file:       file,
-			fileLength: info.Size(),
-		}
-		table := &Table{pager: pager}
-
-		slot, err := getRowSlot(table, 0)
+		table, err := db.OpenDB(filename)
 		if err != nil {
-			t.Fatalf("failed to read persisted row")
+			t.Fatalf("reopen failed: %v", err)
+		}
+		assertLeafKeys(t, table, []uint32{42})
+		node, err := table.Pager.GetPage(table.RootpageNum)
+		if err != nil {
+			t.Fatalf("get root page failed: %v", err)
+		}
+		var row db.Row
+		db.DeserializeRow(db.LeafNodeValue(node, 0), &row)
+		if row.ID != 42 {
+			t.Fatalf("persistence failed, got row id %d", row.ID)
 		}
 
-		var row Row
-		deserializeRow(slot, &row)
-
-		if row.id != 42 {
-			t.Fatalf("persistence failed, got %d", row.id)
+		if err := table.Close(); err != nil {
+			t.Fatalf("close failed: %v", err)
 		}
-
-		pager.close()
 	}
 
 	os.Remove(filename)
 }
-
-// --------------------
-// Invalid Input
-// --------------------
 
 func TestInvalidStatements(t *testing.T) {
 	tests := []string{
@@ -199,24 +191,100 @@ func TestInvalidStatements(t *testing.T) {
 	}
 
 	for _, input := range tests {
-		var stmt Statement
-		err := prepareStatement(input, &stmt)
-
-		if err == nil {
+		var stmt db.Statement
+		if err := db.PrepareStatement(input, &stmt); err == nil {
 			t.Errorf("expected error for input: %q", input)
 		}
 	}
 }
 
-// --------------------
-// Negative ID
-// --------------------
-
 func TestNegativeID(t *testing.T) {
-	var stmt Statement
-
-	err := prepareStatement("INSERT -1 user email@test.com", &stmt)
-	if err == nil {
+	var stmt db.Statement
+	if err := db.PrepareStatement("INSERT -1 user email@test.com", &stmt); err == nil {
 		t.Fatalf("expected error for negative ID")
+	}
+}
+
+func TestLeafStoresKeysInSortedOrder(t *testing.T) {
+	table, filename := setupTestDB(t)
+	defer teardownTestDB(t, table, filename)
+
+	insertRow(t, table, 3, "u3", "u3@test.com")
+	insertRow(t, table, 1, "u1", "u1@test.com")
+	insertRow(t, table, 2, "u2", "u2@test.com")
+
+	assertLeafKeys(t, table, []uint32{1, 2, 3})
+}
+
+func TestSplitRootAndPrintBTree(t *testing.T) {
+	table, filename := setupTestDB(t)
+	defer teardownTestDB(t, table, filename)
+
+	maxCells := int(db.LEAF_NODE_MAX_CELLS)
+	for i := 1; i <= maxCells+1; i++ {
+		insertRow(t, table, i, fmt.Sprintf("u%d", i), fmt.Sprintf("u%d@test.com", i))
+	}
+
+	var out bytes.Buffer
+	if err := db.PrintBTreeTo(&out, table); err != nil {
+		t.Fatalf("print btree failed: %v", err)
+	}
+
+	tree := out.String()
+	t.Logf("btree after split:\n%s", tree)
+
+	if !strings.Contains(tree, "internal") {
+		t.Fatalf("expected internal root after split, got:\n%s", tree)
+	}
+	if strings.Count(tree, "leaf (size") < 2 {
+		t.Fatalf("expected at least two leaf nodes after split, got:\n%s", tree)
+	}
+}
+
+func TestBulkInsertAndFullScan(t *testing.T) {
+	table, filename := setupTestDB(t)
+	defer teardownTestDB(t, table, filename)
+
+	// Keep this below the next non-root split threshold until internal-node split is implemented.
+	for i := 1; i <= 500; i++ {
+		insertRow(t, table, i, fmt.Sprintf("user%d", i), fmt.Sprintf("user%d@test.com", i))
+	}
+
+	cursor := db.StartOfTable(table)
+	if cursor == nil {
+		t.Fatalf("expected non-nil cursor")
+	}
+
+	seen := 0
+	for !cursor.EndOfTable {
+		value, err := db.GetCursorValue(cursor)
+		if err != nil {
+			t.Fatalf("get cursor value failed: %v", err)
+		}
+
+		var row db.Row
+		db.DeserializeRow(value, &row)
+
+		expectedID := seen + 1
+		if row.ID != expectedID {
+			t.Fatalf("unexpected row id at position %d: got=%d want=%d", seen, row.ID, expectedID)
+		}
+
+		wantUsername := fmt.Sprintf("user%d", expectedID)
+		if got := db.BytesToString(row.Username[:]); got != wantUsername {
+			t.Fatalf("unexpected username for id %d: got=%q want=%q", expectedID, got, wantUsername)
+		}
+
+		wantEmail := fmt.Sprintf("user%d@test.com", expectedID)
+		if got := db.BytesToString(row.Email[:]); got != wantEmail {
+			t.Fatalf("unexpected email for id %d: got=%q want=%q", expectedID, got, wantEmail)
+		}
+
+		seen++
+		cursor.Advance()
+	}
+
+	if seen != 500 {
+		t.Fatalf("scan count mismatch: got=%d want=%d", seen, 500)
 	}
 }
