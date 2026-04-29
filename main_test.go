@@ -247,6 +247,7 @@ func TestBulkInsertAndFullScan(t *testing.T) {
 
 	// Keep this below the next non-root split threshold until internal-node split is implemented.
 	for i := 1; i <= 500; i++ {
+		fmt.Println("Inserting row", i)
 		insertRow(t, table, i, fmt.Sprintf("user%d", i), fmt.Sprintf("user%d@test.com", i))
 	}
 

@@ -1,3 +1,5 @@
+// Package statement parses and executes SQL-like commands (INSERT, SELECT).
+// It converts user input into internal operations on the B-tree table.
 package db
 
 import (
@@ -6,11 +8,17 @@ import (
 	"strings"
 )
 
+// Statement represents a parsed database command ready for execution.
+// Type indicates "INSERT" or "SELECT"; RowToInsert contains data for INSERT operations.
 type Statement struct {
-	Type        string
-	RowToInsert Row
+	Type        string // "INSERT" or "SELECT"
+	RowToInsert Row    // The row data to insert (only populated for INSERT statements)
 }
 
+// PrepareStatement parses a user input string into a Statement.
+// Supports "INSERT id username email" and "SELECT" commands.
+// Validates field lengths and ID positivity.
+// Returns an error if input format or constraints are violated.
 func PrepareStatement(input string, statement *Statement) error {
 	input = strings.TrimSpace(input)
 	if input == "" {
@@ -63,6 +71,8 @@ func PrepareStatement(input string, statement *Statement) error {
 	}
 }
 
+// ExecuteStatement executes a prepared statement on the given table.
+// Routes to executeInsert() or executeSelect() based on statement type.
 func ExecuteStatement(statement *Statement, table *Table) error {
 	switch statement.Type {
 	case "INSERT":
@@ -81,23 +91,30 @@ func ExecuteStatement(statement *Statement, table *Table) error {
 	}
 }
 
+// executeInsert inserts a row into the B-tree table.
+// Finds the insertion position, checks for duplicate keys, and calls LeafNodeInsert.
+// Returns an error if the key already exists or insertion fails.
 func executeInsert(statement *Statement, table *Table) error {
-	node, err := table.Pager.GetPage(table.RootpageNum)
-	if err != nil {
-		return err
-	}
-	numCells := GetLeafNodeNumCells(node)
 	row := statement.RowToInsert
 	cursor, err := table.findInsertPosition(uint32(statement.RowToInsert.ID))
 	if err != nil {
 		return err
 	}
+
+	// Get the LEAF node the cursor points to, not the root
+	leafNode, err := table.Pager.GetPage(cursor.PageNum)
+	if err != nil {
+		return err
+	}
+
+	numCells := GetLeafNodeNumCells(leafNode)
 	if cursor.CellNum < int(numCells) {
-		existingKey := GetLeafNodeKey(node, uint32(cursor.CellNum))
+		existingKey := GetLeafNodeKey(leafNode, uint32(cursor.CellNum)) // ← Now uses LEAF
 		if existingKey == uint32(statement.RowToInsert.ID) {
 			return fmt.Errorf("Duplicate key.")
 		}
 	}
+
 	err = LeafNodeInsert(cursor, uint32(statement.RowToInsert.ID), &row)
 	if err != nil {
 		return err
@@ -105,6 +122,8 @@ func executeInsert(statement *Statement, table *Table) error {
 	return nil
 }
 
+// executeSelect scans the entire table and prints all rows in key order.
+// Uses cursor to iterate through leaf nodes via the leaf chain.
 func executeSelect(table *Table) error {
 	cursor := StartOfTable(table)
 	for !cursor.EndOfTable {

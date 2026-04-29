@@ -61,18 +61,22 @@ func printNodeRecursive(w io.Writer, table *Table, pageNum int, depth int, visit
 	case NodeInternal:
 		numKeys := GetInternalNodeNumKeys(node)
 		fmt.Fprintf(w, "%s- internal (size %d)\n", prefix, numKeys)
-		if numKeys > 0 {
-			for i := uint32(0); i < numKeys; i++ {
-				childPage, err := GetInternalNodeChild(node, i)
-				if err != nil {
-					return err
-				}
-				if err := printNodeRecursive(w, table, int(childPage), depth+2, visited); err != nil {
-					return err
-				}
+		for i := uint32(0); i < numKeys; i++ {
+			childPage, err := GetInternalNodeChild(node, i)
+			if err != nil {
+				return err
 			}
-
+			if err := printNodeRecursive(w, table, int(childPage), depth+2, visited); err != nil {
+				return err
+			}
+			fmt.Fprintf(w, "%s- key %d\n", indent(depth+1), GetInternalNodeKey(node, i))
 		}
+		// Also print the right child
+		rightChild := GetInternalNodeRightChild(node)
+		if err := printNodeRecursive(w, table, int(rightChild), depth+2, visited); err != nil {
+			return err
+		}
+
 	default:
 		fmt.Fprintf(w, "%s- unknown node type %d\n", prefix, GetNodeType(node))
 	}
