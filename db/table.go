@@ -36,16 +36,20 @@ func (t *Table) CreateNewRoot(rightPageNum int) error {
 	if err != nil {
 		return err
 	}
-
-	if GetNodeType(rootPage) == NodeInternal {
-		InitializeInternalNode(leftPage)
-		InitializeInternalNode(rightPage)
+	if GetNodeType(rootPage.data) == NodeInternal {
+		leftNode, err := InitializeInternalNode(leftPage)
+		if err != nil {
+			return err
+		}
+		rightNode, err := InitializeInternalNode(rightPage)
+		if err != nil {
+			return err
+		}
 	}
-	copy(leftPage, rootPage)
-	SetIsRoot(leftPage, false)
+	copy(leftPage.data, rootPage.data)
 
 	var child []byte
-	if GetNodeType(leftPage) == NodeInternal {
+	if GetNodeType(leftPage.data) == NodeInternal {
 		for i := uint32(0); i < GetInternalNodeNumKeys(leftPage); i++ {
 			childNum, err := GetInternalNodeChild(leftPage, i)
 			if err != nil {
@@ -55,10 +59,10 @@ func (t *Table) CreateNewRoot(rightPageNum int) error {
 			if err != nil {
 				return err
 			}
-			SetparentNodeNum(child, uint32(leftPageNum))
+			SetParentNodeNum(child, uint32(leftPageNum))
 		}
 		child, err = t.Pager.GetPage(int(GetInternalNodeRightChild(leftPage)))
-		SetparentNodeNum(child, uint32(leftPageNum))
+		SetParentNodeNum(child, uint32(leftPageNum))
 	}
 	InitializeInternalNode(rootPage)
 	SetIsRoot(rootPage, true)
@@ -68,9 +72,9 @@ func (t *Table) CreateNewRoot(rightPageNum int) error {
 	if err != nil {
 		return err
 	}
-	SetparentNodeNum(leftPage, uint32(t.RootpageNum))
+	SetParentNodeNum(leftPage, uint32(t.RootpageNum))
 
-	SetparentNodeNum(rightPage, uint32(t.RootpageNum))
+	SetParentNodeNum(rightPage, uint32(t.RootpageNum))
 	SetInternalNodeKey(rootPage, 0, leftChildMaxKey)
 	SetInternalNodeRightChild(rootPage, uint32(rightPageNum))
 	return nil
@@ -104,18 +108,8 @@ func (t *Table) FindInternalNodeInsertPosition(pageNum int, key uint32) (*Cursor
 	}
 	numKeys := GetInternalNodeNumKeys(node)
 	left, right := uint32(0), numKeys
-	for left < right {
-		mid := left + (right-left)/2
-		midKey := GetInternalNodeKey(node, mid)
-		if key == midKey {
-			left = mid + 1
-			break
-		} else if key < midKey {
-			right = mid
-		} else {
-			left = mid + 1
-		}
-	}
+	left = BinarySearch(left, right, node, key, GetInternalNodeKey)
+
 	child, err := GetInternalNodeChild(node, left)
 	if err != nil {
 		return nil, err
@@ -132,18 +126,8 @@ func (t *Table) FindLeafNodeInsertPosition(pageNum int, key uint32) (*Cursor, er
 		return nil, err
 	}
 	left, right := uint32(0), GetLeafNodeNumCells(node)
-	for left < right {
-		mid := left + (right-left)/2
-		midKey := GetLeafNodeKey(node, mid)
-		if key == midKey {
-			left = mid
-			break
-		} else if key < midKey {
-			right = mid
-		} else {
-			left = mid + 1
-		}
-	}
+	left = BinarySearch(left, right, node, key, GetLeafNodeKey)
+
 	return &Cursor{
 		Table:      t,
 		PageNum:    pageNum,
@@ -155,15 +139,15 @@ func (t *Table) FindLeafNodeInsertPosition(pageNum int, key uint32) (*Cursor, er
 // OpenDB opens or creates a database file and returns a Table ready for operations.
 // If the file doesn't exist, it's created with one empty leaf node as the root.
 // If it exists, the file must be a whole number of pages or an error is returned.
-// WARNING: This function has a file handle leak on error paths before returning.
 func OpenDB(filename string) (*Table, error) {
 	file, err := os.OpenFile(filename, os.O_RDWR|os.O_CREATE, 0666)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database file: %w", err)
 	}
-	defer file.Close()
+
 	fileInfo, err := file.Stat()
 	if err != nil {
+		file.Close()
 		return nil, fmt.Errorf("failed to get file info: %w", err)
 	}
 	fileLength := fileInfo.Size()
@@ -173,6 +157,7 @@ func OpenDB(filename string) (*Table, error) {
 		NumPages:   int(fileLength / PAGE_SIZE),
 	}
 	if fileLength%PAGE_SIZE != 0 {
+		file.Close()
 		return nil, fmt.Errorf("DB file is not a whole number of pages. Corrupt file.")
 	}
 	res := Table{
@@ -182,6 +167,7 @@ func OpenDB(filename string) (*Table, error) {
 	if pager.NumPages == 0 {
 		rootNode, err := pager.GetPage(res.RootpageNum)
 		if err != nil {
+			file.Close()
 			return nil, err
 		}
 		InitializeLeafNode(rootNode)

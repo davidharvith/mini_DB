@@ -12,10 +12,10 @@ import (
 // Pager manages reading and writing pages to/from disk.
 // It maintains an in-memory cache of pages and handles lazy loading.
 type Pager struct {
-	File       *os.File                        // Open database file handle
-	FileLength int64                          // Current file size in bytes
-	NumPages   int                            // Number of pages currently allocated
-	Pages      [MAX_PAGES_PER_TABLE][]byte    // In-memory page cache
+	File       *os.File                    // Open database file handle
+	FileLength int64                       // Current file size in bytes
+	NumPages   int                         // Number of pages currently allocated
+	Pages      [MAX_PAGES_PER_TABLE][]byte // In-memory page cache
 }
 
 // GetUnusedPageNum returns the page number for the next unused page.

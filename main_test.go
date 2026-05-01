@@ -247,11 +247,13 @@ func TestBulkInsertAndFullScan(t *testing.T) {
 
 	// Keep this below the next non-root split threshold until internal-node split is implemented.
 	for i := 1; i <= 500; i++ {
-		fmt.Println("Inserting row", i)
 		insertRow(t, table, i, fmt.Sprintf("user%d", i), fmt.Sprintf("user%d@test.com", i))
 	}
 
-	cursor := db.StartOfTable(table)
+	cursor, err := db.StartOfTable(table)
+	if err != nil {
+		t.Fatalf("start of table failed: %v", err)
+	}
 	if cursor == nil {
 		t.Fatalf("expected non-nil cursor")
 	}

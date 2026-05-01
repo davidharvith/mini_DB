@@ -35,13 +35,13 @@ func GetCursorValue(cursor *Cursor) ([]byte, error) {
 // StartOfTable returns a cursor pointing to the first row in the table (by key order).
 // Finds the leftmost leaf node and positions the cursor at cell 0.
 // Returns nil if table initialization fails.
-func StartOfTable(t *Table) *Cursor {
+func StartOfTable(t *Table) (*Cursor, error) {
 	cursor, err := t.findInsertPosition(0)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	cursor.EndOfTable = GetLeafNodeNumCells(cursor.Table.Pager.Pages[cursor.PageNum]) == 0
-	return cursor
+	return cursor, nil
 }
 
 // Advance moves the cursor to the next row in the table.

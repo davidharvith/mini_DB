@@ -125,7 +125,10 @@ func executeInsert(statement *Statement, table *Table) error {
 // executeSelect scans the entire table and prints all rows in key order.
 // Uses cursor to iterate through leaf nodes via the leaf chain.
 func executeSelect(table *Table) error {
-	cursor := StartOfTable(table)
+	cursor, err := StartOfTable(table)
+	if err != nil {
+		return err
+	}
 	for !cursor.EndOfTable {
 		value, err := GetCursorValue(cursor)
 		if err != nil {
