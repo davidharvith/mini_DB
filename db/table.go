@@ -36,22 +36,26 @@ func (t *Table) CreateNewRoot(rightPageNum int) error {
 	if err != nil {
 		return err
 	}
-	if GetNodeType(rootPage.data) == NodeInternal {
-		leftNode, err := InitializeInternalNode(leftPage)
+	if GetNodeType(rootPage) == NodeInternal {
+		_, err := InitializeInternalNode(NewNode(leftPage))
 		if err != nil {
 			return err
 		}
-		rightNode, err := InitializeInternalNode(rightPage)
+		_, err = InitializeInternalNode(NewNode(rightPage))
 		if err != nil {
 			return err
 		}
 	}
-	copy(leftPage.data, rootPage.data)
+	copy(leftPage, rootPage)
 
 	var child []byte
-	if GetNodeType(leftPage.data) == NodeInternal {
-		for i := uint32(0); i < GetInternalNodeNumKeys(leftPage); i++ {
-			childNum, err := GetInternalNodeChild(leftPage, i)
+	if GetNodeType(leftPage) == NodeInternal {
+		leftNode, err := NewNode(leftPage).AsInternal()
+		if err != nil {
+			return err
+		}
+		for i := uint32(0); i < leftNode.NumKeys(); i++ {
+			childNum, err := leftNode.Child(i)
 			if err != nil {
 				return err
 			}
@@ -59,24 +63,64 @@ func (t *Table) CreateNewRoot(rightPageNum int) error {
 			if err != nil {
 				return err
 			}
-			SetParentNodeNum(child, uint32(leftPageNum))
+			if GetNodeType(child) == NodeInternal {
+				childNode, err := NewNode(child).AsInternal()
+				if err != nil {
+					return err
+				}
+				childNode.SetParent(uint32(leftPageNum))
+			} else {
+				childNode, err := NewNode(child).AsLeaf()
+				if err != nil {
+					return err
+				}
+				childNode.SetParent(uint32(leftPageNum))
+			}
+
 		}
-		child, err = t.Pager.GetPage(int(GetInternalNodeRightChild(leftPage)))
-		SetParentNodeNum(child, uint32(leftPageNum))
+		var childNum uint32
+		leftNode, err = NewNode(leftPage).AsInternal()
+		if err != nil {
+			return err
+		}
+		childNum = leftNode.RightChild()
+
+		child, err = t.Pager.GetPage(int(childNum))
+		if err != nil {
+			return err
+		}
+		if GetNodeType(child) == NodeInternal {
+			childNode, err := NewNode(child).AsInternal()
+			if err != nil {
+				return err
+			}
+			childNode.SetParent(uint32(leftPageNum))
+		} else {
+			childNode, err := NewNode(child).AsLeaf()
+			if err != nil {
+				return err
+			}
+			childNode.SetParent(uint32(leftPageNum))
+		}
 	}
-	InitializeInternalNode(rootPage)
-	SetIsRoot(rootPage, true)
-	SetInternalNodeNumKeys(rootPage, 1)
-	SetInternalNodeChild(rootPage, 0, uint32(leftPageNum))
+	SetNodeType(NodeInternal, rootPage)
+	rootNode, err := NewNode(rootPage).AsInternal()
+	if err != nil {
+		return err
+	}
+	rootNode.SetIsRoot(true)
+	rootNode.SetNumKeys(1)
+	rootNode.SetChild(0, uint32(leftPageNum))
+
 	leftChildMaxKey, err := GetMaxKey(t, leftPage)
 	if err != nil {
 		return err
 	}
-	SetParentNodeNum(leftPage, uint32(t.RootpageNum))
+	SetParent(leftPage, uint32(t.RootpageNum))
+	SetParent(rightPage, uint32(t.RootpageNum))
 
-	SetParentNodeNum(rightPage, uint32(t.RootpageNum))
-	SetInternalNodeKey(rootPage, 0, leftChildMaxKey)
-	SetInternalNodeRightChild(rootPage, uint32(rightPageNum))
+	rootNode.SetKey(0, leftChildMaxKey)
+	rootNode.SetRightChild(uint32(rightPageNum))
 	return nil
 }
 
@@ -99,18 +143,22 @@ func (t *Table) findInsertPosition(key uint32) (*Cursor, error) {
 // Uses binary search on keys within internal nodes to route to the correct child.
 // If it encounters a leaf node during traversal, it delegates to FindLeafNodeInsertPosition.
 func (t *Table) FindInternalNodeInsertPosition(pageNum int, key uint32) (*Cursor, error) {
-	node, err := t.Pager.GetPage(pageNum)
+	nodeData, err := t.Pager.GetPage(pageNum)
 	if err != nil {
 		return nil, err
 	}
-	if GetNodeType(node) == NodeLeaf {
+	if GetNodeType(nodeData) == NodeLeaf {
 		return t.FindLeafNodeInsertPosition(pageNum, key)
 	}
-	numKeys := GetInternalNodeNumKeys(node)
+	node, err := NewNode(nodeData).AsInternal()
+	if err != nil {
+		return nil, err
+	}
+	numKeys := node.NumKeys()
 	left, right := uint32(0), numKeys
-	left = BinarySearch(left, right, node, key, GetInternalNodeKey)
+	left = BinarySearch(left, right, node.data, key, GenericNodeKey)
 
-	child, err := GetInternalNodeChild(node, left)
+	child, err := node.Child(left)
 	if err != nil {
 		return nil, err
 	}
@@ -121,12 +169,16 @@ func (t *Table) FindInternalNodeInsertPosition(pageNum int, key uint32) (*Cursor
 // Uses binary search to find the correct cell position while maintaining sorted order.
 // If the key already exists, the cursor will point to that existing key's position.
 func (t *Table) FindLeafNodeInsertPosition(pageNum int, key uint32) (*Cursor, error) {
-	node, err := t.Pager.GetPage(pageNum)
+	nodeData, err := t.Pager.GetPage(pageNum)
 	if err != nil {
 		return nil, err
 	}
-	left, right := uint32(0), GetLeafNodeNumCells(node)
-	left = BinarySearch(left, right, node, key, GetLeafNodeKey)
+	node, err := NewNode(nodeData).AsLeaf()
+	if err != nil {
+		return nil, err
+	}
+	left, right := uint32(0), node.NumCells()
+	left = BinarySearch(left, right, node.data, key, GenericNodeKey)
 
 	return &Cursor{
 		Table:      t,
@@ -165,13 +217,18 @@ func OpenDB(filename string) (*Table, error) {
 		Pager:       pager,
 	}
 	if pager.NumPages == 0 {
-		rootNode, err := pager.GetPage(res.RootpageNum)
+		rootData, err := pager.GetPage(res.RootpageNum)
 		if err != nil {
 			file.Close()
 			return nil, err
 		}
-		InitializeLeafNode(rootNode)
-		SetIsRoot(rootNode, true)
+		InitializeLeafNode(rootData)
+		rootNode, err := NewNode(rootData).AsLeaf()
+		if err != nil {
+			file.Close()
+			return nil, err
+		}
+		rootNode.SetIsRoot(true)
 	}
 	return &res, nil
 }

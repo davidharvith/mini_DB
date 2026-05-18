@@ -46,14 +46,21 @@ func insertRow(t *testing.T, table *db.Table, id int, username, email string) {
 
 func readLeafKeys(t *testing.T, table *db.Table) []uint32 {
 	t.Helper()
-	node, err := table.Pager.GetPage(table.RootpageNum)
+	cursor, err := db.StartOfTable(table)
 	if err != nil {
-		t.Fatalf("get root page failed: %v", err)
+		t.Fatalf("start of table failed: %v", err)
 	}
-	n := db.GetLeafNodeNumCells(node)
-	keys := make([]uint32, 0, n)
-	for i := uint32(0); i < n; i++ {
-		keys = append(keys, db.GetLeafNodeKey(node, i))
+
+	keys := make([]uint32, 0)
+	for !cursor.EndOfTable {
+		value, err := db.GetCursorValue(cursor)
+		if err != nil {
+			t.Fatalf("get cursor value failed: %v", err)
+		}
+		var row db.Row
+		db.DeserializeRow(value, &row)
+		keys = append(keys, uint32(row.ID))
+		cursor.Advance()
 	}
 	return keys
 }
@@ -118,20 +125,21 @@ func TestInsertAndRead(t *testing.T) {
 
 	insertRow(t, table, 1, "alice", "alice@test.com")
 
-	node, err := table.Pager.GetPage(table.RootpageNum)
+	cursor, err := db.StartOfTable(table)
 	if err != nil {
-		t.Fatalf("get root page failed: %v", err)
+		t.Fatalf("start of table failed: %v", err)
 	}
 
-	if got := db.GetLeafNodeNumCells(node); got != 1 {
-		t.Fatalf("expected 1 cell, got %d", got)
-	}
-	if got := db.GetLeafNodeKey(node, 0); got != 1 {
-		t.Fatalf("expected key 1, got %d", got)
+	if cursor.EndOfTable {
+		t.Fatalf("expected one row in table")
 	}
 
 	var row db.Row
-	db.DeserializeRow(db.LeafNodeValue(node, 0), &row)
+	value, err := db.GetCursorValue(cursor)
+	if err != nil {
+		t.Fatalf("get cursor value failed: %v", err)
+	}
+	db.DeserializeRow(value, &row)
 	if row.ID != 1 {
 		t.Fatalf("wrong row id: got %d", row.ID)
 	}
@@ -164,12 +172,16 @@ func TestPersistence(t *testing.T) {
 			t.Fatalf("reopen failed: %v", err)
 		}
 		assertLeafKeys(t, table, []uint32{42})
-		node, err := table.Pager.GetPage(table.RootpageNum)
+		cursor, err := db.StartOfTable(table)
 		if err != nil {
-			t.Fatalf("get root page failed: %v", err)
+			t.Fatalf("start of table failed: %v", err)
 		}
 		var row db.Row
-		db.DeserializeRow(db.LeafNodeValue(node, 0), &row)
+		value, err := db.GetCursorValue(cursor)
+		if err != nil {
+			t.Fatalf("get cursor value failed: %v", err)
+		}
+		db.DeserializeRow(value, &row)
 		if row.ID != 42 {
 			t.Fatalf("persistence failed, got row id %d", row.ID)
 		}
@@ -222,6 +234,7 @@ func TestSplitRootAndPrintBTree(t *testing.T) {
 
 	maxCells := int(db.LEAF_NODE_MAX_CELLS)
 	for i := 1; i <= maxCells+1; i++ {
+
 		insertRow(t, table, i, fmt.Sprintf("u%d", i), fmt.Sprintf("u%d@test.com", i))
 	}
 
@@ -247,6 +260,7 @@ func TestBulkInsertAndFullScan(t *testing.T) {
 
 	// Keep this below the next non-root split threshold until internal-node split is implemented.
 	for i := 1; i <= 500; i++ {
+		fmt.Printf("inserting id %d\n", i)
 		insertRow(t, table, i, fmt.Sprintf("user%d", i), fmt.Sprintf("user%d@test.com", i))
 	}
 
@@ -267,7 +281,7 @@ func TestBulkInsertAndFullScan(t *testing.T) {
 
 		var row db.Row
 		db.DeserializeRow(value, &row)
-
+		db.PrintBTree(cursor.Table)
 		expectedID := seen + 1
 		if row.ID != expectedID {
 			t.Fatalf("unexpected row id at position %d: got=%d want=%d", seen, row.ID, expectedID)

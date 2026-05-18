@@ -96,7 +96,7 @@ func (n *InternalNode) SetNumKeys(num uint32) {
 	binary.LittleEndian.PutUint32(n.data[INTERNAL_NODE_NUM_KEYS_OFFSET:INTERNAL_NODE_NUM_KEYS_OFFSET+INTERNAL_NODE_NUM_KEYS_SIZE], num)
 }
 
-func (n *InternalNode) key(idx uint32) (uint32, error) {
+func (n *InternalNode) Key(idx uint32) (uint32, error) {
 	if idx >= n.NumKeys() {
 		return 0, fmt.Errorf("index out of bounds")
 	}
@@ -113,6 +113,15 @@ func (n *InternalNode) SetKey(idx uint32, key uint32) error {
 	return nil
 }
 
+func (n *InternalNode) Parent() (uint32, error) {
+	return binary.LittleEndian.Uint32(n.data[PARENT_POINTER_OFFSET : PARENT_POINTER_OFFSET+PARENT_POINTER_SIZE]), nil
+}
+
+func (n *InternalNode) SetParent(parent uint32) error {
+	binary.LittleEndian.PutUint32(n.data[PARENT_POINTER_OFFSET:PARENT_POINTER_OFFSET+PARENT_POINTER_SIZE], parent)
+	return nil
+}
+
 func (n *InternalNode) RightChild() uint32 {
 
 	offset := INTERNAL_NODE_RIGHT_CHILD_OFFSET
@@ -124,8 +133,8 @@ func (n *InternalNode) SetRightChild(child uint32) {
 	binary.LittleEndian.PutUint32(n.data[offset:offset+INTERNAL_NODE_RIGHT_CHILD_SIZE], child)
 }
 
-func (n *InternalNode) child(idx uint32) (uint32, error) {
-	if idx >= n.NumKeys() {
+func (n *InternalNode) Child(idx uint32) (uint32, error) {
+	if idx > n.NumKeys() {
 		return 0, fmt.Errorf("index out of bounds")
 	}
 	if idx == n.NumKeys() {
@@ -139,7 +148,7 @@ func (n *InternalNode) child(idx uint32) (uint32, error) {
 }
 
 func (n *InternalNode) SetChild(idx uint32, child uint32) error {
-	if idx >= n.NumKeys() {
+	if idx > n.NumKeys() {
 		return fmt.Errorf("index out of bounds")
 	}
 	if idx == n.NumKeys() {
@@ -170,14 +179,14 @@ func NewNode(data []byte) *Node {
 	return &Node{data: data}
 }
 
-func (n *Node) asLeaf() (*LeafNode, error) {
+func (n *Node) AsLeaf() (*LeafNode, error) {
 	if GetNodeType(n.data) != NodeLeaf {
 		return nil, fmt.Errorf("node is not a leaf node")
 	}
 	return &LeafNode{data: n.data}, nil
 }
 
-func (n *Node) asInternal() (*InternalNode, error) {
+func (n *Node) AsInternal() (*InternalNode, error) {
 	if GetNodeType(n.data) != NodeInternal {
 		return nil, fmt.Errorf("node is not an internal node")
 	}
@@ -213,7 +222,7 @@ func GenericNodeKey(node []byte, idx uint32) (uint32, error) {
 		return leaf.Key(idx)
 	case NodeInternal:
 		internal := &InternalNode{data: node}
-		return internal.key(idx)
+		return internal.Key(idx)
 	default:
 		return 0, fmt.Errorf("unknown node type %d", nodeType)
 	}

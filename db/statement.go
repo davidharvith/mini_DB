@@ -102,14 +102,20 @@ func executeInsert(statement *Statement, table *Table) error {
 	}
 
 	// Get the LEAF node the cursor points to, not the root
-	leafNode, err := table.Pager.GetPage(cursor.PageNum)
+	data, err := table.Pager.GetPage(cursor.PageNum)
 	if err != nil {
 		return err
 	}
-
-	numCells := GetLeafNodeNumCells(leafNode)
+	node, err := NewNode(data).AsLeaf()
+	if err != nil {
+		return err
+	}
+	numCells := node.NumCells()
 	if cursor.CellNum < int(numCells) {
-		existingKey := GetLeafNodeKey(leafNode, uint32(cursor.CellNum)) // ← Now uses LEAF
+		existingKey, err := node.Key(uint32(cursor.CellNum)) // ← Now uses LEAF
+		if err != nil {
+			return err
+		}
 		if existingKey == uint32(statement.RowToInsert.ID) {
 			return fmt.Errorf("Duplicate key.")
 		}

@@ -9,7 +9,7 @@ import (
 // InitLeafNode initializes a raw leaf node by setting its type and cell count to zero.
 func InitLeafNode(data []byte) (*LeafNode, error) {
 	SetNodeType(NodeLeaf, data)
-	res, err := NewNode(data).asLeaf()
+	res, err := NewNode(data).AsLeaf()
 	if err != nil {
 		return nil, err
 	}
@@ -20,7 +20,7 @@ func InitLeafNode(data []byte) (*LeafNode, error) {
 // InitializeLeafNode initializes all fields of a new leaf node.
 func InitializeLeafNode(data []byte) (*LeafNode, error) {
 	SetNodeType(NodeLeaf, data)
-	leafNode, err := NewNode(data).asLeaf()
+	leafNode, err := NewNode(data).AsLeaf()
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func LeafNodeInsert(c *Cursor, key uint32, value *Row) error {
 	if err != nil {
 		return err
 	}
-	node, err := NewNode(data).asLeaf()
+	node, err := NewNode(data).AsLeaf()
 	numCells := node.NumCells()
 	if numCells >= LEAF_NODE_MAX_CELLS {
 		return LeafNodeSplitAndInsert(c, key, value)
@@ -67,7 +67,7 @@ func LeafNodeSplitAndInsert(c *Cursor, key uint32, value *Row) error {
 	if err != nil {
 		return err
 	}
-	oldNode, err := NewNode(data).asLeaf()
+	oldNode, err := NewNode(data).AsLeaf()
 	if err != nil {
 		return err
 	}
@@ -114,17 +114,28 @@ func LeafNodeSplitAndInsert(c *Cursor, key uint32, value *Row) error {
 
 	rightCount := total / 2
 	leftCount := total - rightCount
-
-	for i := 0; i < leftCount; i++ {
-		oldNode.SetKey(uint32(i), tempKeys[i])
-		oldNode.SetValue(uint32(i), tempValues[i][:])
-	}
-	for i := 0; i < rightCount; i++ {
-		newLeafNode.SetKey(uint32(i), tempKeys[leftCount+i])
-		newLeafNode.SetValue(uint32(i), tempValues[leftCount+i][:])
-	}
 	oldNode.SetNumCells(uint32(leftCount))
+	for i := 0; i < leftCount; i++ {
+		err = oldNode.SetKey(uint32(i), tempKeys[i])
+		if err != nil {
+			return err
+		}
+		err = oldNode.SetValue(uint32(i), tempValues[i][:])
+		if err != nil {
+			return err
+		}
+	}
 	newLeafNode.SetNumCells(uint32(rightCount))
+	for i := 0; i < rightCount; i++ {
+		err = newLeafNode.SetKey(uint32(i), tempKeys[leftCount+i])
+		if err != nil {
+			return err
+		}
+		err = newLeafNode.SetValue(uint32(i), tempValues[leftCount+i][:])
+		if err != nil {
+			return err
+		}
+	}
 	if oldNode.IsRoot() {
 		oldNode.SetIsRoot(false)
 		return c.Table.CreateNewRoot(newNodeNum)
@@ -143,7 +154,7 @@ func LeafNodeSplitAndInsert(c *Cursor, key uint32, value *Row) error {
 	if err != nil {
 		return err
 	}
-	parentNode, err := NewNode(parent).asInternal()
+	parentNode, err := NewNode(parent).AsInternal()
 	if err != nil {
 		return err
 	}
@@ -161,7 +172,7 @@ func LeafNodeSplitAndInsert(c *Cursor, key uint32, value *Row) error {
 // If the internal node is full, delegates to InternalNodeSplitAndInsert.
 func internalNodeInsert(table *Table, parentNum uint32, childNodeNum uint32) error {
 	perantData, err := table.Pager.GetPage(int(parentNum))
-	parent, err := NewNode(perantData).asInternal()
+	parent, err := NewNode(perantData).AsInternal()
 	if err != nil {
 		return err
 	}
@@ -229,7 +240,7 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 	if err != nil {
 		return err
 	}
-	originalParentNode, err := NewNode(originalParentData).asInternal()
+	originalParentNode, err := NewNode(originalParentData).AsInternal()
 	if err != nil {
 		return err
 	}
@@ -241,7 +252,7 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 	if err != nil {
 		return err
 	}
-	childNode, err := NewNode(childNodeData).asInternal()
+	childNode, err := NewNode(childNodeData).AsInternal()
 	if err != nil {
 		return err
 	}
@@ -266,7 +277,7 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 		if err != nil {
 			return err
 		}
-		newParentNode, err = NewNode(newParentData).asInternal()
+		newParentNode, err = NewNode(newParentData).AsInternal()
 		if err != nil {
 			return err
 		}
@@ -274,19 +285,17 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 		if err != nil {
 			return err
 		}
-		rootNode, err := NewNode(rootData).asInternal()
+		rootNode, err := NewNode(rootData).AsInternal()
 		if err != nil {
 			return err
 		}
 		originalParentNum := GetParent(rootNode.data)
-		if err != nil {
-			return err
-		}
+
 		originalParentData, err = table.Pager.GetPage(int(originalParentNum))
 		if err != nil {
 			return err
 		}
-		originalParentNode, err = NewNode(originalParentData).asInternal()
+		originalParentNode, err = NewNode(originalParentData).AsInternal()
 		if err != nil {
 			return err
 		}
@@ -297,7 +306,7 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 		if err != nil {
 			return err
 		}
-		newParentNode, err = NewNode(newparentData).asInternal()
+		newParentNode, err = NewNode(newparentData).AsInternal()
 		if err != nil {
 			return err
 		}
@@ -317,7 +326,7 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 	SetParent(curNode.data, uint32(newparentNum))
 	originalParentNode.SetRightChild(INVALID_PAGE_NUM)
 	for i := INTERNAL_NODE_MAX_CELLS - 1; i >= INTERNAL_NODE_MAX_CELLS/2; i-- {
-		curPageNum, err = originalParentNode.child(i)
+		curPageNum, err = originalParentNode.Child(i)
 		if err != nil {
 			return err
 		}
@@ -334,7 +343,7 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 		originalParentNode.SetNumKeys(originalParentNode.NumKeys() - 1)
 	}
 	originalNumKeys := originalParentNode.NumKeys()
-	nextChildPageNum, err := originalParentNode.child(originalNumKeys - 1)
+	nextChildPageNum, err := originalParentNode.Child(originalNumKeys - 1)
 	if err != nil {
 		return err
 	}
@@ -360,7 +369,7 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 	if err != nil {
 		return err
 	}
-	parentNode, err := NewNode(parentData).asInternal()
+	parentNode, err := NewNode(parentData).AsInternal()
 	if err != nil {
 		return err
 	}
@@ -389,7 +398,7 @@ func GetInternalNodeKeyIndex(parent InternalNode, oldKey uint32) uint32 {
 // InitializeInternalNode initializes all fields of a new internal node.
 func InitializeInternalNode(node *Node) (*InternalNode, error) {
 	SetNodeType(NodeInternal, node.data)
-	internalNode, err := node.asInternal()
+	internalNode, err := node.AsInternal()
 
 	if err != nil {
 		return nil, err
@@ -406,7 +415,7 @@ func InitializeInternalNode(node *Node) (*InternalNode, error) {
 func GetMaxKey(table *Table, node []byte) (uint32, error) {
 	switch GetNodeType(node) {
 	case NodeInternal:
-		internalNode, err := NewNode(node).asInternal()
+		internalNode, err := NewNode(node).AsInternal()
 		if err != nil {
 			return 0, err
 		}
@@ -417,7 +426,7 @@ func GetMaxKey(table *Table, node []byte) (uint32, error) {
 		}
 		return GetMaxKey(table, rightChild)
 	case NodeLeaf:
-		leafNode, err := NewNode(node).asLeaf()
+		leafNode, err := NewNode(node).AsLeaf()
 		if err != nil {
 			return 0, err
 		}

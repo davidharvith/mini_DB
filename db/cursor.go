@@ -29,7 +29,11 @@ func GetCursorValue(cursor *Cursor) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return LeafNodeValue(page, uint32(cellNum)), nil
+	node, err := NewNode(page).AsLeaf()
+	if err != nil {
+		return nil, err
+	}
+	return node.Value(uint32(cellNum))
 }
 
 // StartOfTable returns a cursor pointing to the first row in the table (by key order).
@@ -40,7 +44,11 @@ func StartOfTable(t *Table) (*Cursor, error) {
 	if err != nil {
 		return nil, err
 	}
-	cursor.EndOfTable = GetLeafNodeNumCells(cursor.Table.Pager.Pages[cursor.PageNum]) == 0
+	node, err := NewNode(t.Pager.Pages[cursor.PageNum]).AsLeaf()
+	if err != nil {
+		return nil, err
+	}
+	cursor.EndOfTable = node.NumCells() == 0
 	return cursor, nil
 }
 
@@ -48,13 +56,18 @@ func StartOfTable(t *Table) (*Cursor, error) {
 // Moves to the next cell in the current leaf, or follows the leaf chain to the next leaf.
 // Sets EndOfTable to true when there are no more rows to iterate.
 func (c *Cursor) Advance() {
-	node, err := c.Table.Pager.GetPage(c.PageNum)
+	data, err := c.Table.Pager.GetPage(c.PageNum)
+	if err != nil {
+		c.EndOfTable = true
+		return
+	}
+	node, err := NewNode(data).AsLeaf()
 	if err != nil {
 		return
 	}
 	c.CellNum++
-	if c.CellNum >= int(GetLeafNodeNumCells(node)) {
-		nextPageNum := GetLeafNodeNextLeaf(node)
+	if c.CellNum >= int(node.NumCells()) {
+		nextPageNum := node.NextLeaf()
 		if nextPageNum == 0 {
 			c.EndOfTable = true
 		} else {

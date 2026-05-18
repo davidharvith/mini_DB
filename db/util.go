@@ -46,39 +46,56 @@ func printNodeRecursive(w io.Writer, table *Table, pageNum int, depth int, visit
 	}
 	visited[pageNum] = true
 
-	node, err := table.Pager.GetPage(pageNum)
+	nodeData, err := table.Pager.GetPage(pageNum)
 	if err != nil {
 		return err
 	}
 
-	switch GetNodeType(node) {
+	switch GetNodeType(nodeData) {
 	case NodeLeaf:
-		numCells := GetLeafNodeNumCells(node)
+		node, err := NewNode(nodeData).AsLeaf()
+		if err != nil {
+			return err
+		}
+		numCells := node.NumCells()
 		fmt.Fprintf(w, "%s- leaf (size %d)\n", prefix, numCells)
+
 		for i := uint32(0); i < numCells; i++ {
-			fmt.Fprintf(w, "%s- %d\n", indent(depth+1), GetLeafNodeKey(node, i))
+			key, err := node.Key(i)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(w, "%s- %d\n", indent(depth+1), key)
 		}
 	case NodeInternal:
-		numKeys := GetInternalNodeNumKeys(node)
+		node, err := NewNode(nodeData).AsInternal()
+		if err != nil {
+			return err
+		}
+		numKeys := node.NumKeys()
 		fmt.Fprintf(w, "%s- internal (size %d)\n", prefix, numKeys)
 		for i := uint32(0); i < numKeys; i++ {
-			childPage, err := GetInternalNodeChild(node, i)
+			childPage, err := node.Child(i)
 			if err != nil {
 				return err
 			}
 			if err := printNodeRecursive(w, table, int(childPage), depth+2, visited); err != nil {
 				return err
 			}
-			fmt.Fprintf(w, "%s- key %d\n", indent(depth+1), GetInternalNodeKey(node, i))
+			key, err := node.Key(i)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(w, "%s- key %d\n", indent(depth+1), key)
 		}
 		// Also print the right child
-		rightChild := GetInternalNodeRightChild(node)
+		rightChild := node.RightChild()
 		if err := printNodeRecursive(w, table, int(rightChild), depth+2, visited); err != nil {
 			return err
 		}
 
 	default:
-		fmt.Fprintf(w, "%s- unknown node type %d\n", prefix, GetNodeType(node))
+		fmt.Fprintf(w, "%s- unknown node type %d\n", prefix, GetNodeType(nodeData))
 	}
 
 	delete(visited, pageNum)
