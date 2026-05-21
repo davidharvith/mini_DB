@@ -171,6 +171,21 @@ func (n *InternalNode) SetIsRoot(isRoot bool) {
 	}
 }
 
+// InitializeInternalNode initializes all fields of a new internal node.
+func InitializeInternalNode(node *Node) (*InternalNode, error) {
+	SetNodeType(NodeInternal, node.data)
+	internalNode, err := node.AsInternal()
+
+	if err != nil {
+		return nil, err
+	}
+
+	internalNode.SetIsRoot(false)
+	internalNode.SetNumKeys(uint32(0))
+	internalNode.SetRightChild(INVALID_PAGE_NUM)
+	return internalNode, nil
+}
+
 type Node struct {
 	data []byte
 }

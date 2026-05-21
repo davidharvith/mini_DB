@@ -102,20 +102,20 @@ func printNodeRecursive(w io.Writer, table *Table, pageNum int, depth int, visit
 	return nil
 }
 
-func BinarySearch(left, right uint32, node []byte, target uint32, getter func([]byte, uint32) (uint32, error)) uint32 {
+func BinarySearch(left, right uint32, node []byte, target uint32, getter func([]byte, uint32) (uint32, error)) (uint32, error) {
 	for left < right {
 		mid := (right + left) / 2
 		value, err := getter(node, uint32(mid))
 		if err != nil {
-			return left
+			return 0, err
 		}
 		if value == target {
-			return mid
+			return mid, nil
 		} else if value < target {
 			left = mid + 1
 		} else {
 			right = mid
 		}
 	}
-	return left
+	return left, nil
 }

@@ -36,16 +36,6 @@ func (t *Table) CreateNewRoot(rightPageNum int) error {
 	if err != nil {
 		return err
 	}
-	if GetNodeType(rootPage) == NodeInternal {
-		_, err := InitializeInternalNode(NewNode(leftPage))
-		if err != nil {
-			return err
-		}
-		_, err = InitializeInternalNode(NewNode(rightPage))
-		if err != nil {
-			return err
-		}
-	}
 	copy(leftPage, rootPage)
 
 	var child []byte
@@ -147,8 +137,12 @@ func (t *Table) FindInternalNodeInsertPosition(pageNum int, key uint32) (*Cursor
 	if err != nil {
 		return nil, err
 	}
-	if GetNodeType(nodeData) == NodeLeaf {
+	nodeType := GetNodeType(nodeData)
+	if nodeType == NodeLeaf {
 		return t.FindLeafNodeInsertPosition(pageNum, key)
+	}
+	if nodeType != NodeInternal {
+		return nil, fmt.Errorf("unexpected node type %d at page %d, expected internal node", nodeType, pageNum)
 	}
 	node, err := NewNode(nodeData).AsInternal()
 	if err != nil {
@@ -156,7 +150,10 @@ func (t *Table) FindInternalNodeInsertPosition(pageNum int, key uint32) (*Cursor
 	}
 	numKeys := node.NumKeys()
 	left, right := uint32(0), numKeys
-	left = BinarySearch(left, right, node.data, key, GenericNodeKey)
+	left, err = BinarySearch(left, right, node.data, key, GenericNodeKey)
+	if err != nil {
+		return nil, err
+	}
 
 	child, err := node.Child(left)
 	if err != nil {
@@ -178,7 +175,10 @@ func (t *Table) FindLeafNodeInsertPosition(pageNum int, key uint32) (*Cursor, er
 		return nil, err
 	}
 	left, right := uint32(0), node.NumCells()
-	left = BinarySearch(left, right, node.data, key, GenericNodeKey)
+	left, err = BinarySearch(left, right, node.data, key, GenericNodeKey)
+	if err != nil {
+		return nil, err
+	}
 
 	return &Cursor{
 		Table:      t,

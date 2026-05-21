@@ -71,7 +71,6 @@ func LeafNodeSplitAndInsert(c *Cursor, key uint32, value *Row) error {
 	if err != nil {
 		return err
 	}
-
 	newNodeNum, err := c.Table.Pager.GetUnusedPageNum()
 	if err != nil {
 		return err
@@ -142,10 +141,6 @@ func LeafNodeSplitAndInsert(c *Cursor, key uint32, value *Row) error {
 	}
 	parentNodeNum := oldNode.Parent()
 	newLeafNode.SetParent(parentNodeNum)
-	oldMaxKey, err := GetMaxKey(c.Table, oldNode.data)
-	if err != nil {
-		return err
-	}
 	newMaxKey, err := GetMaxKey(c.Table, newLeafNode.data)
 	if err != nil {
 		return err
@@ -158,21 +153,28 @@ func LeafNodeSplitAndInsert(c *Cursor, key uint32, value *Row) error {
 	if err != nil {
 		return err
 	}
-	parentNode.SetKey(GetInternalNodeKeyIndex(*parentNode, oldMaxKey), newMaxKey)
-
-	err = internalNodeInsert(c.Table, parentNodeNum, uint32(newNodeNum))
+	keyIndex, isRightChild, err := GetInternalNodeChildKeyIndex(*parentNode, uint32(c.PageNum))
 	if err != nil {
 		return err
 	}
-	return nil
+	if !isRightChild {
+		if err := parentNode.SetKey(keyIndex, newMaxKey); err != nil {
+			return err
+		}
+	}
+
+	return internalNodeInsert(c.Table, parentNodeNum, uint32(newNodeNum))
 }
 
 // internalNodeInsert inserts a new child pointer into an internal node.
 // The child is identified by childNodeNum and positioned by its maximum key.
 // If the internal node is full, delegates to InternalNodeSplitAndInsert.
 func internalNodeInsert(table *Table, parentNum uint32, childNodeNum uint32) error {
-	perantData, err := table.Pager.GetPage(int(parentNum))
-	parent, err := NewNode(perantData).AsInternal()
+	parentData, err := table.Pager.GetPage(int(parentNum))
+	if err != nil {
+		return err
+	}
+	parent, err := NewNode(parentData).AsInternal()
 	if err != nil {
 		return err
 	}
@@ -184,7 +186,6 @@ func internalNodeInsert(table *Table, parentNum uint32, childNodeNum uint32) err
 	if err != nil {
 		return err
 	}
-	index := GetInternalNodeKeyIndex(*parent, childNodeMaxKey)
 	numKeys := parent.NumKeys()
 	if numKeys >= INTERNAL_NODE_MAX_CELLS {
 		return InternalNodeSplitAndInsert(table, parentNum, childNodeNum)
@@ -199,11 +200,16 @@ func internalNodeInsert(table *Table, parentNum uint32, childNodeNum uint32) err
 	if err != nil {
 		return err
 	}
-	parent.SetNumKeys(numKeys + 1)
 	rightChildMaxKey, err := GetMaxKey(table, rightChildNode)
 	if err != nil {
 		return err
 	}
+	index, err := GetInternalNodeKeyIndex(*parent, childNodeMaxKey)
+	if err != nil {
+		return err
+	}
+
+	parent.SetNumKeys(numKeys + 1)
 	if childNodeMaxKey > rightChildMaxKey {
 		err = parent.SetChild(numKeys, rightChildPageNum)
 		if err != nil {
@@ -244,69 +250,28 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 	if err != nil {
 		return err
 	}
-	originalParentMaxKey, err := GetMaxKey(table, originalParentNode.data)
-	if err != nil {
-		return err
-	}
 	childNodeData, err := table.Pager.GetPage(int(childNodeNum))
 	if err != nil {
 		return err
 	}
-	childNode, err := NewNode(childNodeData).AsInternal()
-	if err != nil {
-		return err
-	}
-	childNodeMaxKey, err := GetMaxKey(table, childNode.data)
-	if err != nil {
-		return err
-	}
-	newparentNum, err := table.Pager.GetUnusedPageNum()
+	childNodeMaxKey, err := GetMaxKey(table, childNodeData)
 	if err != nil {
 		return err
 	}
 
 	rootFlag := originalParentNode.IsRoot()
+	var newParentNum int
 	var newParentNode *InternalNode
 	var parentOfOriginalNum uint32
 	if rootFlag {
-		err = table.CreateNewRoot(newparentNum)
-		if err != nil {
-			return err
-		}
-		newParentData, err := table.Pager.GetPage(newparentNum)
-		if err != nil {
-			return err
-		}
-		newParentNode, err = NewNode(newParentData).AsInternal()
-		if err != nil {
-			return err
-		}
-		rootData, err := table.Pager.GetPage(table.RootpageNum)
-		if err != nil {
-			return err
-		}
-		rootNode, err := NewNode(rootData).AsInternal()
-		if err != nil {
-			return err
-		}
-		originalParentNum := GetParent(rootNode.data)
-
-		originalParentData, err = table.Pager.GetPage(int(originalParentNum))
-		if err != nil {
-			return err
-		}
-		originalParentNode, err = NewNode(originalParentData).AsInternal()
+		newParentNode, newParentNum, err = AllocateAndInitializeInternalNode(table)
 		if err != nil {
 			return err
 		}
 		parentOfOriginalNum = uint32(table.RootpageNum)
 	} else {
 		parentOfOriginalNum = GetParent(originalParentNode.data)
-		newparentData, err := table.Pager.GetPage(int(newparentNum))
-		if err != nil {
-			return err
-		}
-		newParentNode, err = NewNode(newparentData).AsInternal()
+		newParentNode, newParentNum, err = AllocateAndInitializeInternalNode(table)
 		if err != nil {
 			return err
 		}
@@ -319,11 +284,11 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 	}
 	curNode := NewNode(curData)
 
-	err = internalNodeInsert(table, uint32(newparentNum), curPageNum)
+	err = internalNodeInsert(table, uint32(newParentNum), curPageNum)
 	if err != nil {
 		return err
 	}
-	SetParent(curNode.data, uint32(newparentNum))
+	SetParent(curNode.data, uint32(newParentNum))
 	originalParentNode.SetRightChild(INVALID_PAGE_NUM)
 	for i := INTERNAL_NODE_MAX_CELLS - 1; i >= INTERNAL_NODE_MAX_CELLS/2; i-- {
 		curPageNum, err = originalParentNode.Child(i)
@@ -335,11 +300,11 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 			return err
 		}
 		curNode = NewNode(curData)
-		err = internalNodeInsert(table, uint32(newparentNum), curPageNum)
+		err = internalNodeInsert(table, uint32(newParentNum), curPageNum)
 		if err != nil {
 			return err
 		}
-		SetParent(curNode.data, uint32(newparentNum))
+		SetParent(curNode.data, uint32(newParentNum))
 		originalParentNode.SetNumKeys(originalParentNode.NumKeys() - 1)
 	}
 	originalNumKeys := originalParentNode.NumKeys()
@@ -357,57 +322,75 @@ func InternalNodeSplitAndInsert(table *Table, parentNum, childNodeNum uint32) er
 	if childNodeMaxKey < maxAfterSplit {
 		destPageNum = originalParentNum
 	} else {
-		destPageNum = uint32(newparentNum)
+		destPageNum = uint32(newParentNum)
 	}
 	err = internalNodeInsert(table, destPageNum, childNodeNum)
 	if err != nil {
 		return err
 	}
-	SetParent(childNode.data, destPageNum)
-
-	parentData, err := table.Pager.GetPage(int(parentOfOriginalNum))
-	if err != nil {
-		return err
-	}
-	parentNode, err := NewNode(parentData).AsInternal()
-	if err != nil {
-		return err
-	}
-	originalParentMaxKey, err = GetMaxKey(table, originalParentNode.data)
-	if err != nil {
-		return err
-	}
-	parentNode.SetKey(GetInternalNodeKeyIndex(*parentNode, originalParentMaxKey), originalParentMaxKey)
+	SetParent(childNodeData, destPageNum)
 
 	if !rootFlag {
-		err = internalNodeInsert(table, parentOfOriginalNum, uint32(newparentNum))
+		parentData, err := table.Pager.GetPage(int(parentOfOriginalNum))
 		if err != nil {
 			return err
 		}
-		SetParent(newParentNode.data, parentOfOriginalNum)
+		parentNode, err := NewNode(parentData).AsInternal()
+		if err != nil {
+			return err
+		}
+		updatedMaxKey, err := GetMaxKey(table, originalParentNode.data)
+		if err != nil {
+			return err
+		}
+		keyIndex, isRightChild, err := GetInternalNodeChildKeyIndex(*parentNode, originalParentNum)
+		if err != nil {
+			return err
+		}
+		if !isRightChild {
+			if err := parentNode.SetKey(keyIndex, updatedMaxKey); err != nil {
+				return err
+			}
+		}
 	}
+
+	if rootFlag {
+		return table.CreateNewRoot(newParentNum)
+	}
+	if err := internalNodeInsert(table, parentOfOriginalNum, uint32(newParentNum)); err != nil {
+		return err
+	}
+	SetParent(newParentNode.data, parentOfOriginalNum)
 	return nil
 }
 
-// GetInternalNodeKeyIndex performs binary search to find the index of a key in an internal node.
-func GetInternalNodeKeyIndex(parent InternalNode, oldKey uint32) uint32 {
-	left, right := uint32(0), parent.NumKeys()
-	return BinarySearch(left, right, parent.data, oldKey, GenericNodeKey)
+// GetInternalNodeChildKeyIndex returns the key index for a child page in an internal node.
+// Key(i) stores the max key of Child(i). The right child has no key slot (isRightChild=true).
+func GetInternalNodeChildKeyIndex(parent InternalNode, childPageNum uint32) (uint32, bool, error) {
+	numKeys := parent.NumKeys()
+	for i := uint32(0); i < numKeys; i++ {
+		child, err := parent.Child(i)
+		if err != nil {
+			return 0, false, err
+		}
+		if child == childPageNum {
+			return i, false, nil
+		}
+	}
+	if parent.RightChild() == childPageNum {
+		return numKeys, true, nil
+	}
+	return 0, false, fmt.Errorf("child page %d not found in internal node", childPageNum)
 }
 
-// InitializeInternalNode initializes all fields of a new internal node.
-func InitializeInternalNode(node *Node) (*InternalNode, error) {
-	SetNodeType(NodeInternal, node.data)
-	internalNode, err := node.AsInternal()
-
+// GetInternalNodeKeyIndex performs binary search to find the index of a key in an internal node.
+func GetInternalNodeKeyIndex(parent InternalNode, oldKey uint32) (uint32, error) {
+	left, right := uint32(0), parent.NumKeys()
+	key, err := BinarySearch(left, right, parent.data, oldKey, GenericNodeKey)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-
-	internalNode.SetIsRoot(false)
-	internalNode.SetNumKeys(uint32(0))
-	internalNode.SetRightChild(INVALID_PAGE_NUM)
-	return internalNode, nil
+	return key, nil
 }
 
 // GetMaxKey recursively finds the maximum key in the subtree rooted at node.
@@ -435,4 +418,21 @@ func GetMaxKey(table *Table, node []byte) (uint32, error) {
 	default:
 		return 0, fmt.Errorf("Unknown node type: %d", GetNodeType(node))
 	}
+}
+
+// AllocateAndInitializeInternalNode allocates a page and initializes a new internal node.
+func AllocateAndInitializeInternalNode(table *Table) (*InternalNode, int, error) {
+	pageNum, err := table.Pager.GetUnusedPageNum()
+	if err != nil {
+		return nil, 0, err
+	}
+	pageData, err := table.Pager.GetPage(pageNum)
+	if err != nil {
+		return nil, 0, err
+	}
+	node, err := InitializeInternalNode(NewNode(pageData))
+	if err != nil {
+		return nil, 0, err
+	}
+	return node, pageNum, nil
 }
